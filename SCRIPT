@@ -1,0 +1,344 @@
+-- Render Distance Controller (AMOLED Theme)
+return function()
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local TweenService = game:GetService("TweenService")
+    local UserInputService = game:GetService("UserInputService")
+    local HttpService = game:GetService("HttpService")
+
+    -- Configuration
+    local config = {
+        MAX_DISTANCE = 2000,
+        MIN_DISTANCE = 50,
+        DEFAULT_DISTANCE = 500,
+        UPDATE_INTERVAL = 0.2,
+        BUFFER_ZONE = 50,
+        FADE_TIME = 0.3,
+        UI_TOGGLE_KEY = Enum.KeyCode.F5
+    }
+
+    -- AMOLED Theme
+    local theme = {
+        Background = Color3.new(0, 0, 0),  -- True black
+        BackgroundTransparency = 0.15,
+        Accent = Color3.new(0.1, 0.1, 0.1),
+        Text = Color3.new(1, 1, 1),
+        Slider = {
+            Track = Color3.new(0.15, 0.15, 0.15),
+            Progress = Color3.new(0.05, 0.4, 1),
+            Thumb = Color3.new(0.9, 0.9, 0.9)
+        },
+        Border = Color3.new(0.2, 0.2, 0.2)
+    }
+
+    -- State
+    local player = Players.LocalPlayer
+    local character = player.Character or player.CharacterAdded:Wait()
+    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
+    local currentDistance = config.DEFAULT_DISTANCE
+    local trackedParts = {}
+    local partOriginalProps = {}
+    local activeParts = {}
+    local lastUpdate = 0
+    local uiEnabled = true
+    local ui = {}
+
+    -- UI Creation
+    local function createUI()
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "RenderDistanceUI_" .. HttpService:GenerateGUID(false)
+        gui.ResetOnSpawn = false
+        gui.Parent = player:WaitForChild("PlayerGui")
+
+        local frame = Instance.new("Frame")
+        frame.Size = UDim2.new(0, 300, 0, 120)
+        frame.Position = UDim2.new(0.5, -150, 0.7, -60)
+        frame.AnchorPoint = Vector2.new(0.5, 0.5)
+        frame.BackgroundColor3 = theme.Background
+        frame.BackgroundTransparency = theme.BackgroundTransparency
+        frame.BorderSizePixel = 1
+        frame.BorderColor3 = theme.Border
+        frame.Parent = gui
+        
+        -- Title bar for dragging
+        local dragHandle = Instance.new("Frame")
+        dragHandle.Name = "DragHandle"
+        dragHandle.Size = UDim2.new(1, 0, 0, 25)
+        dragHandle.BackgroundTransparency = 1
+        dragHandle.Parent = frame
+        
+        local title = Instance.new("TextLabel")
+        title.Size = UDim2.new(0, 200, 1, 0)
+        title.BackgroundTransparency = 1
+        title.Text = "RENDER DISTANCE"
+        title.TextColor3 = theme.Text
+        title.Font = Enum.Font.GothamBold
+        title.TextSize = 14
+        title.TextXAlignment = Enum.TextXAlignment.Left
+        title.Parent = dragHandle
+        
+        local closeButton = Instance.new("TextButton")
+        closeButton.Size = UDim2.new(0, 25, 1, 0)
+        closeButton.Position = UDim2.new(1, -25, 0, 0)
+        closeButton.BackgroundTransparency = 1
+        closeButton.Text = "×"
+        closeButton.TextColor3 = theme.Text
+        closeButton.Font = Enum.Font.GothamBold
+        closeButton.TextSize = 18
+        closeButton.Parent = dragHandle
+
+        local sliderContainer = Instance.new("Frame")
+        sliderContainer.Size = UDim2.new(0.9, 0, 0, 30)
+        sliderContainer.Position = UDim2.new(0.05, 0, 0.35, 0)
+        sliderContainer.BackgroundTransparency = 1
+        sliderContainer.Parent = frame
+
+        local slider = Instance.new("Frame")
+        slider.Name = "Slider"
+        slider.Size = UDim2.new(1, 0, 0, 5)
+        slider.Position = UDim2.new(0, 0, 0.5, 0)
+        slider.AnchorPoint = Vector2.new(0, 0.5)
+        slider.BackgroundColor3 = theme.Slider.Track
+        slider.BorderSizePixel = 0
+        slider.Parent = sliderContainer
+
+        local sliderProgress = Instance.new("Frame")
+        sliderProgress.Name = "Progress"
+        sliderProgress.Size = UDim2.new(0.5, 0, 1, 0)
+        sliderProgress.BackgroundColor3 = theme.Slider.Progress
+        sliderProgress.BorderSizePixel = 0
+        sliderProgress.Parent = slider
+
+        local sliderThumb = Instance.new("Frame")
+        sliderThumb.Name = "Thumb"
+        sliderThumb.Size = UDim2.new(0, 15, 0, 15)
+        sliderThumb.Position = UDim2.new(0.5, 0, 0.5, 0)
+        sliderThumb.AnchorPoint = Vector2.new(0.5, 0.5)
+        sliderThumb.BackgroundColor3 = theme.Slider.Thumb
+        sliderThumb.BorderSizePixel = 0
+        sliderThumb.Parent = sliderContainer
+
+        local valueLabel = Instance.new("TextLabel")
+        valueLabel.Size = UDim2.new(1, 0, 0, 25)
+        valueLabel.Position = UDim2.new(0, 0, 0.7, 0)
+        valueLabel.BackgroundTransparency = 1
+        valueLabel.Text = "Distance: " .. config.DEFAULT_DISTANCE
+        valueLabel.TextColor3 = theme.Text
+        valueLabel.Font = Enum.Font.Gotham
+        valueLabel.TextSize = 14
+        valueLabel.Parent = frame
+        
+        local minimizeButton = Instance.new("TextButton")
+        minimizeButton.Size = UDim2.new(0, 25, 0, 25)
+        minimizeButton.Position = UDim2.new(1, -50, 0, 0)
+        minimizeButton.BackgroundTransparency = 1
+        minimizeButton.Text = "-"
+        minimizeButton.TextColor3 = theme.Text
+        minimizeButton.Font = Enum.Font.GothamBold
+        minimizeButton.TextSize = 18
+        minimizeButton.Parent = dragHandle
+
+        return {
+            gui = gui,
+            frame = frame,
+            slider = slider,
+            sliderProgress = sliderProgress,
+            sliderThumb = sliderThumb,
+            sliderContainer = sliderContainer,
+            valueLabel = valueLabel,
+            dragHandle = dragHandle,
+            closeButton = closeButton,
+            minimizeButton = minimizeButton,
+            title = title
+        }
+    end
+
+    -- Make UI draggable
+    local function makeDraggable(dragHandle, mainFrame)
+        local dragging = false
+        local dragInput, dragStart, startPos
+        
+        dragHandle.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 then
+                dragging = true
+                dragStart = input.Position
+                startPos = mainFrame.Position
+                
+                input.Changed:Connect(function()
+                    if input.UserInputState == Enum.UserInputState.End then
+                        dragging = false
+                    end
+                end)
+            end
+        end)
+        
+        dragHandle.InputChanged:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseMovement then
+                dragInput = input
+            end
+        end)
+        
+        UserInputService.InputChanged:Connect(function(input)
+            if dragging and input == dragInput then
+                local delta = input.Position - dragStart
+                mainFrame.Position = UDim2.new(
+                    startPos.X.Scale, 
+                    startPos.X.Offset + delta.X,
+                    startPos.Y.Scale, 
+                    startPos.Y.Offset + delta.Y
+                )
+            end
+        end)
+    end
+
+    -- Core Functions
+    local function updatePartVisibility(part, isVisible)
+        if not part or not part:IsDescendantOf(workspace) then return end
+        
+        local props = partOriginalProps[part]
+        if not props then
+            props = {
+                Transparency = part.Transparency,
+                CastShadow = part.CastShadow,
+                Material = part.Material
+            }
+            partOriginalProps[part] = props
+        end
+        
+        if isVisible then
+            local tween = TweenService:Create(part, TweenInfo.new(config.FADE_TIME), {
+                Transparency = props.Transparency
+            })
+            part.CastShadow = props.CastShadow
+            part.Material = props.Material
+            tween:Play()
+            activeParts[part] = true
+        else
+            local tween = TweenService:Create(part, TweenInfo.new(config.FADE_TIME), {
+                Transparency = 1
+            })
+            tween:Play()
+            part.CastShadow = false
+            activeParts[part] = nil
+        end
+    end
+
+    local function updateRenderDistance()
+        if not humanoidRootPart or not humanoidRootPart.Parent then return end
+        
+        local currentPosition = humanoidRootPart.Position
+        local parts = workspace:GetPartBoundsInRadius(currentPosition, currentDistance + config.BUFFER_ZONE)
+        
+        for _, part in ipairs(parts) do
+            if part:IsA("BasePart") and part.Transparency < 1 then
+                trackedParts[part] = true
+            end
+        end
+        
+        for part in pairs(trackedParts) do
+            if part.Parent then
+                local distance = (currentPosition - part.Position).Magnitude
+                updatePartVisibility(part, distance <= currentDistance)
+            else
+                trackedParts[part] = nil
+                partOriginalProps[part] = nil
+            end
+        end
+    end
+
+    -- UI Initialization
+    ui = createUI()
+    makeDraggable(ui.dragHandle, ui.frame)
+
+    -- UI Event Handlers
+    local function updateSlider(value)
+        local percent = (value - config.MIN_DISTANCE) / (config.MAX_DISTANCE - config.MIN_DISTANCE)
+        ui.sliderProgress.Size = UDim2.new(percent, 0, 1, 0)
+        ui.sliderThumb.Position = UDim2.new(percent, 0, 0.5, 0)
+        ui.valueLabel.Text = "Distance: " .. math.floor(value)
+        currentDistance = value
+    end
+
+    ui.sliderContainer.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            local sliderAbsolutePos = ui.slider.AbsolutePosition
+            local sliderAbsoluteSize = ui.slider.AbsoluteSize
+            local xOffset = input.Position.X - sliderAbsolutePos.X
+            
+            while input.UserInputState == Enum.UserInputState.Begin do
+                xOffset = math.clamp(input.Position.X - sliderAbsolutePos.X, 0, sliderAbsoluteSize.X)
+                local percent = xOffset / sliderAbsoluteSize.X
+                local value = config.MIN_DISTANCE + percent * (config.MAX_DISTANCE - config.MIN_DISTANCE)
+                updateSlider(value)
+                RunService.RenderStepped:Wait()
+            end
+        end
+    end)
+
+    ui.closeButton.MouseButton1Click:Connect(function()
+        ui.gui:Destroy()
+        ui = nil
+    end)
+
+    ui.minimizeButton.MouseButton1Click:Connect(function()
+        local minimized = ui.frame.Size.Y.Offset == 25
+        if minimized then
+            -- Restore
+            ui.frame.Size = UDim2.new(0, 300, 0, 120)
+            ui.minimizeButton.Text = "-"
+        else
+            -- Minimize
+            ui.frame.Size = UDim2.new(0, 300, 0, 25)
+            ui.minimizeButton.Text = "+"
+        end
+    end)
+
+    UserInputService.InputBegan:Connect(function(input)
+        if input.KeyCode == config.UI_TOGGLE_KEY then
+            if ui and ui.gui then
+                uiEnabled = not uiEnabled
+                ui.gui.Enabled = uiEnabled
+            end
+        end
+    end)
+
+    -- Initialize slider
+    updateSlider(config.DEFAULT_DISTANCE)
+
+    -- Main Loop
+    RunService.Heartbeat:Connect(function(deltaTime)
+        lastUpdate = lastUpdate + deltaTime
+        if lastUpdate > config.UPDATE_INTERVAL then
+            if humanoidRootPart and humanoidRootPart.Parent then
+                updateRenderDistance()
+            end
+            lastUpdate = 0
+        end
+    end)
+
+    -- Initial Scan
+    for _, part in ipairs(workspace:GetDescendants()) do
+        if part:IsA("BasePart") and part.Transparency < 1 then
+            trackedParts[part] = true
+        end
+    end
+
+    -- Handle character changes
+    player.CharacterAdded:Connect(function(newChar)
+        character = newChar
+        humanoidRootPart = newChar:WaitForChild("HumanoidRootPart")
+    end)
+
+    return {
+        SetDistance = function(distance)
+            distance = math.clamp(distance, config.MIN_DISTANCE, config.MAX_DISTANCE)
+            updateSlider(distance)
+        end,
+        ToggleUI = function()
+            if ui and ui.gui then
+                uiEnabled = not uiEnabled
+                ui.gui.Enabled = uiEnabled
+            end
+        end
+    }
+end
